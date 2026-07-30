@@ -277,7 +277,6 @@
         100% { box-shadow: 0 0 0 0 rgba(255, 0, 85, 0), inset 0 0 15px rgba(255, 0, 85, 0.5); } 
     }
 
-    /* Textos, Decodificación y Loader */
     .logo-wrapper { position: relative; display: inline-block; margin-bottom: 25px; }
     .logo-wrapper img { 
         width: 160px; 
@@ -287,7 +286,7 @@
         filter: drop-shadow(0 0 15px rgba(0, 204, 255, 0.3));
     }
     
-    /* EFECTO TEXTO LIMPIO PERO NEON (Reemplazo del Glitch molesto) */
+    /* EFECTO TEXTO LIMPIO PERO NEON */
     .neon-title {
         margin-top: 0; 
         font-size: 24px; 
@@ -344,7 +343,6 @@
     .link { color: var(--secondary); cursor: pointer; text-decoration: underline; text-underline-offset: 4px; text-shadow: 0 0 5px rgba(0, 204, 255, 0.4);}
     input[type="file"] { display: none !important; }
     
-    /* Cola de Archivos Holográfica */
     .queue-container { 
         margin-top: 25px; padding: 20px; 
         background: rgba(0, 10, 20, 0.4); 
@@ -467,7 +465,7 @@
       <input type="password" id="loginPassword" placeholder="••••••••">
     </div>
     <button class="btn-action" onclick="iniciarSesion()">ACCEDER</button>
-    <span class="text-sm">¿ACCESO DENEGADO? <span class="link" onclick="cambiarVista('vistaRegistro')">REGISTRATE</span></span>
+    <span class="text-sm">¿ACCESO DENEGADO? <span class="link" onclick="cambiarVista('vistaRegistro')">REGÍSTRATE</span></span>
   </div>
 
   <!-- Vista Registro -->
@@ -512,6 +510,12 @@
     
     <div class="input-group" style="margin-top: 10px;"><label>DESCRIPCIÓN</label><textarea id="appDescripcion" rows="3" placeholder="Registrar detalles operativos..."></textarea></div>
 
+    <!-- NUEVO: CHECKBOX RETIE -->
+    <div class="input-group" style="display: flex; align-items: center; gap: 10px; background: rgba(0, 204, 255, 0.05); padding: 12px; border-radius: 8px; border: 1px dashed rgba(0, 204, 255, 0.3); margin-bottom: 12px;">
+        <input type="checkbox" id="appRetie" style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--primary);">
+        <label for="appRetie" style="margin: 0; color: white; font-size: 12px; cursor: pointer; font-family: 'JetBrains Mono', monospace; text-transform: uppercase;">MARCAR COMO REGISTRO RETIE</label>
+    </div>
+
     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px;">
         <input type="file" id="inputFoto" accept="image/*" capture="environment">
         <button class="btn-action btn-foto" onclick="document.getElementById('inputFoto').click()" style="margin-top: 0;">📸 TOMAR FOTO</button>
@@ -555,6 +559,9 @@
     let simuladorEnMarcha; 
     let ultimaVista = 'vistaLogin'; 
     let cedulaParaReasignar = "";
+    
+    // NUEVA VARIABLE GLOBAL PARA MEMORIZAR EL HILO DE TELEGRAM
+    let hilosActivos = null; 
     
     // UI Helpers (Toast System para reemplazar ALERTS)
     let toastTimeout;
@@ -674,11 +681,9 @@
             errorLoader("Sin conexión al servidor."); 
         }
 
-        document.querySelectorAll('#vistaApp input, #vistaApp select, #vistaApp textarea').forEach(el => {
-            if(el.type !== 'file') { 
-                el.addEventListener('change', guardarDraft); 
-                el.addEventListener('input', guardarDraft); 
-            }
+        document.querySelectorAll('#vistaApp input:not([type="file"]), #vistaApp select, #vistaApp textarea').forEach(el => {
+            el.addEventListener('change', guardarDraft); 
+            el.addEventListener('input', guardarDraft); 
         });
     });
 
@@ -842,8 +847,10 @@
         localStorage.removeItem('reporteDraft');
         borrarArchivosDeIndexedDB(); 
         actualizarUICola();
+        hilosActivos = null; // Limpiar memoria de telegram al salir
         
         ['appUbicacion','appDescripcion','loginPassword','appFrente'].forEach(id => document.getElementById(id).value = '');
+        document.getElementById('appRetie').checked = false;
         document.getElementById('badgeModulo').style.display = 'none'; 
         cambiarVista('vistaLogin');
     }
@@ -979,7 +986,7 @@
       } else {
         isRecording = false; 
         btnGrabarAudio.classList.remove('btn-audio-grabando'); 
-        btnGrabarAudio.innerHTML = "🎤 INICIAR TRANSMISIÓN VOCAL";
+        btnGrabarAudio.innerHTML = "🎤 GRABAR AUDIO";
         clearInterval(intervaloCronometro); 
         audioControls.style.display = 'none';
         
@@ -1013,13 +1020,44 @@
         return new Blob(mp3Data, { type: 'audio/mp3' });
     }
 
-    document.getElementById('inputFoto').addEventListener('change', e => procesarArchivoLocal(e, 'Foto'));
-    document.getElementById('inputVideo').addEventListener('change', e => procesarArchivoLocal(e, 'Video'));
+    // V26: NUEVA FUNCIÓN PARA OPTIMIZAR FOTOGRAFÍAS AL VUELO SIN PERDER TAMAÑO
+    function optimizarImagen(file) {
+        return new Promise((resolve) => {
+            if (!file.type.startsWith('image/')) return resolve(file);
+            
+            const reader = new FileReader();
+            reader.readAsDataURL(file);
+            reader.onload = (e) => {
+                const img = new Image();
+                img.src = e.target.result;
+                img.onload = () => {
+                    setTimeout(() => {
+                        const canvas = document.createElement('canvas');
+                        // Mantenemos la resolución (ancho y alto) intacta
+                        canvas.width = img.width; 
+                        canvas.height = img.height;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0);
+                        
+                        // Convertimos a JPEG al 85% de calidad (Excelente equilibrio visual/peso)
+                        canvas.toBlob((blob) => {
+                            let nuevoNombre = file.name.replace(/\.[^/.]+$/, "") + ".jpeg";
+                            resolve(new File([blob], nuevoNombre, { type: 'image/jpeg' }));
+                        }, 'image/jpeg', 0.85); 
+                    }, 50); // Leve retraso para permitir actualizar la UI
+                };
+            };
+        });
+    }
+
+    document.getElementById('inputFoto').addEventListener('change', async e => procesarArchivoLocal(e, 'Foto'));
+    document.getElementById('inputVideo').addEventListener('change', async e => procesarArchivoLocal(e, 'Video'));
     
-    document.getElementById('inputGaleria').addEventListener('change', e => {
+    document.getElementById('inputGaleria').addEventListener('change', async e => {
         const files = e.target.files; 
         if (!files || files.length === 0) return;
         
+        mostrarLoader("Optimizando Datos...");
         for (let i = 0; i < files.length; i++) {
             const archivo = files[i];
             if (archivo.size > 40 * 1024 * 1024) { 
@@ -1028,14 +1066,21 @@
             }
             let tipo = archivo.type.includes('video') ? 'Video' : 'Foto';
             let extension = archivo.name.split('.').pop().toLowerCase();
-            if (tipo === 'Video' && (!extension || extension === '')) extension = 'mp4'; 
             
-            agregarACola(archivo, tipo, extension);
+            if (tipo === 'Foto') {
+                const optimizado = await optimizarImagen(archivo);
+                agregarACola(optimizado, tipo, 'jpeg');
+            } else {
+                if (!extension || extension === '') extension = 'mp4'; 
+                agregarACola(archivo, tipo, extension);
+            }
         }
+        document.getElementById("vistaLoader").classList.remove("is-processing"); 
+        cambiarVista('vistaApp');
         e.target.value = ""; 
     });
 
-    function procesarArchivoLocal(e, tipo) {
+    async function procesarArchivoLocal(e, tipo) {
       const archivo = e.target.files[0]; 
       if (!archivo) return;
       if (archivo.size > 40 * 1024 * 1024) { 
@@ -1043,10 +1088,18 @@
           e.target.value = ""; 
           return; 
       }
-      let extension = archivo.name.split('.').pop().toLowerCase(); 
-      if(tipo === 'Video') extension = 'mp4'; 
       
-      agregarACola(archivo, tipo, extension); 
+      if (tipo === 'Foto') {
+          mostrarLoader("Optimizando Captura...");
+          const optimizado = await optimizarImagen(archivo);
+          agregarACola(optimizado, tipo, 'jpeg');
+          document.getElementById("vistaLoader").classList.remove("is-processing"); 
+          cambiarVista('vistaApp');
+      } else {
+          let extension = archivo.name.split('.').pop().toLowerCase(); 
+          if(tipo === 'Video') extension = 'mp4'; 
+          agregarACola(archivo, tipo, extension); 
+      }
       e.target.value = "";
     }
 
@@ -1146,6 +1199,7 @@
         const frente = document.getElementById('appFrente').value.trim().toUpperCase();
         const ubicacion = document.getElementById('appUbicacion').value.trim().toUpperCase();
         const descripcion = document.getElementById('appDescripcion').value.trim();
+        const isRetie = document.getElementById('appRetie').checked;
         
         if(!proyectoElegido) return showToast("Definir PROYECTO OBJETIVO.");
         if(!frente) return showToast("Definir FRENTE.");
@@ -1171,56 +1225,89 @@
         
         let resumenText = `Total: ${contadoresTipo['Foto']} Visual, ${contadoresTipo['Video']} Cinético, ${contadoresTipo['Audio']} Voz.`;
 
-        try {
-            const rTg = await fetch(URL_APPS_SCRIPT, { 
-                method: 'POST', 
-                body: JSON.stringify({ 
-                    action: 'telegram_header', 
-                    proyecto: proyectoElegido, 
-                    usuario: usuarioActual.nombre, 
-                    frente: frente, 
-                    ubicacion: ubicacion, 
-                    modulo: modulo, 
-                    descripcion: descripcion, 
-                    resumen: resumenText 
-                }) 
-            });
-            const resTg = await rTg.json();
-            if (resTg.estado === "error") {
-                return errorLoader(`Falla de conexión.<br><span style="font-size:10px;color:var(--accent);margin-top:10px;display:block;">${resTg.mensaje}</span>`);
+        let hilosTelegram = {};
+
+        // V26: Creación del Encabezado (Omitir si se está reintentando con hilos guardados)
+        if (!hilosActivos) {
+            try {
+                const rTg = await fetch(URL_APPS_SCRIPT, { 
+                    method: 'POST', 
+                    body: JSON.stringify({ 
+                        action: 'telegram_header', 
+                        proyecto: proyectoElegido, 
+                        usuario: usuarioActual.nombre, 
+                        frente: frente, 
+                        ubicacion: ubicacion, 
+                        modulo: modulo, 
+                        descripcion: descripcion, 
+                        resumen: resumenText,
+                        isRetie: isRetie
+                    }) 
+                });
+                const resTg = await rTg.json();
+                if (resTg.estado === "error") {
+                    return errorLoader(`Falla de conexión.<br><span style="font-size:10px;color:var(--accent);margin-top:10px;display:block;">${resTg.mensaje}</span>`);
+                }
+                if (resTg.threads) {
+                    hilosTelegram = resTg.threads;
+                    hilosActivos = resTg.threads; // Memoriza para reintentos
+                }
+            } catch(e) {
+                return errorLoader(`Falla de conexión con el servidor.`);
             }
-        } catch(e) {}
+        } else {
+            // Reutilizar el hilo si estamos reintentando archivos que fallaron
+            hilosTelegram = hilosActivos;
+        }
 
         let contadoresSubida = { 'Foto': 0, 'Video': 0, 'Audio': 0 };
+        let peticionesEnParalelo = [];
+        let archivosProcesados = 0;
         
+        // MAGIA: Ejecutar las subidas al mismo tiempo
         if (archivosAEnviar.length > 0) {
             for(let i = 0; i < archivosAEnviar.length; i++) {
                 let item = archivosAEnviar[i];
-                actualizarUI({ progreso: Math.floor(((i)/archivosAEnviar.length)*80), mensaje: `Transmitiendo archivos ${i+1}/${archivosAEnviar.length}...` });
                 contadoresSubida[item.tipo]++;
                 
                 let nombreFinal = `${sigla}-${frente}-${ubicacion}-${fecha}_${modulo}_${item.tipo.toUpperCase()}${contadoresSubida[item.tipo]}.${item.extension}`;
 
-                try {
-                    const r = await fetch(URL_APPS_SCRIPT, { 
-                        method: 'POST', 
-                        body: JSON.stringify({ action: 'upload', base64: item.base64, nombre: nombreFinal, proyecto: proyectoElegido, modulo: modulo, frente: frente }) 
-                    });
-                    const res = await r.json();
-                    
-                    if(res.estado !== 'exito') { 
+                peticionesEnParalelo.push( (async () => {
+                    try {
+                        const r = await fetch(URL_APPS_SCRIPT, { 
+                            method: 'POST', 
+                            body: JSON.stringify({ 
+                                action: 'upload', 
+                                base64: item.base64, 
+                                nombre: nombreFinal, 
+                                proyecto: proyectoElegido, 
+                                modulo: modulo, 
+                                frente: frente,
+                                threads: hilosTelegram,
+                                isRetie: isRetie
+                            }) 
+                        });
+                        const res = await r.json();
+                        
+                        if(res.estado !== 'exito') { 
+                            errores++; 
+                            ultimoErrorTxt = res.mensaje || "Error desconocido."; 
+                            item.hasFailed = true; 
+                            archivosRestantesEnCola.push(item); 
+                        }
+                    } catch (e) { 
                         errores++; 
-                        ultimoErrorTxt = res.mensaje || "Error desconocido."; 
+                        ultimoErrorTxt = e.message || e.toString(); 
                         item.hasFailed = true; 
                         archivosRestantesEnCola.push(item); 
                     }
-                } catch (e) { 
-                    errores++; 
-                    ultimoErrorTxt = e.message || e.toString(); 
-                    item.hasFailed = true; 
-                    archivosRestantesEnCola.push(item); 
-                }
+                    archivosProcesados++;
+                    actualizarUI({ progreso: Math.floor((archivosProcesados/archivosAEnviar.length)*80), mensaje: `Transmitiendo archivos (${archivosProcesados}/${archivosAEnviar.length})...` });
+                })() );
             }
+            
+            // Esperamos que TODAS las peticiones se completen en paralelo
+            await Promise.all(peticionesEnParalelo);
         }
 
         archivosQueue = archivosRestantesEnCola; 
@@ -1256,6 +1343,9 @@
             localStorage.removeItem('reporteDraft'); 
             document.getElementById('appUbicacion').value = ''; 
             document.getElementById('appDescripcion').value = '';
+            document.getElementById('appRetie').checked = false;
+            
+            hilosActivos = null; // Reiniciamos la memoria de los hilos para el siguiente reporte
             
             exitoLoader(`TRANSMISIÓN FINALIZADA.${btnTelegramHTML}`, 'vistaApp');
         } else {
@@ -1345,7 +1435,6 @@
       document.getElementById("btnErrorLoader").style.display = "flex";
     }
 
-    /* CORRECCIÓN: Ahora utilizamos ultimaVista para que no envíe forzosamente a vistaApp cuando falla el login */
     function volverDeError() { 
         document.getElementById("message").style.color = "var(--primary)"; 
         document.getElementById("loginPassword").value = ''; 
